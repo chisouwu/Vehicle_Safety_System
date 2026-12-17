@@ -1,0 +1,151 @@
+"""Person detection with YOLO11n exported to ONNX, run by onnxruntime.
+
+PyTorch (and therefore the `ultralytics` package) currently crashes on the
+UNO Q CPU, so the model is exported once on a laptop
+(tools/export_onnx.py) and only onnxruntime + OpenCV run on the board.
+"""
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, List, Optional, Tuple
+
+import cv2
+import numpy as np
+import onnxruntime as ort
+
+PERSON_CLASS_ID = 0  # COCO
+
+
+@dataclass
+class Detection:
+    box: Tuple[int, int, int, int]  # x1, y1, x2, y2 in frame pixels
+    conf: float
+
+
+class PersonDetector:
+    def __init__(self, model_path: Path, imgsz: int = 320, conf: float = 0.35,
+                 iou: float = 0.45, threads: int = 3):
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = threads  # leave a core for the rest
+        self.session = ort.InferenceSession(
+            str(model_path), sess_options=opts,
+            providers=["CPUExecutionProvider"])
+        self.input_name = self.session.get_inputs()[0].name
+        self.imgsz = imgsz
+        self.conf = conf
+        self.iou = iou
+
+    def _letterbox(self, img: np.ndarray):
+        h, w = img.shape[:2]
+        r = min(self.imgsz / h, self.imgsz / w)
+        nh, nw = int(round(h * r)), int(round(w * r))
+        resized = cv2.resize(img, (nw, nh), interpolation=cv2.INTER_LINEAR)
+        top = (self.imgsz - nh) // 2
+        left = (self.imgsz - nw) // 2
+        canvas = np.full((self.imgsz, self.imgsz, 3), 114, dtype=np.uint8)
+        canvas[top:top + nh, left:left + nw] = resized
+        return canvas, r, left, top
+
+    def detect(self, bgr: np.ndarray) -> List[Detection]:
+        img, r, padx, pady = self._letterbox(bgr)
+        blob = img[:, :, ::-1].transpose(2, 0, 1)[None].astype(np.float32) / 255.0
+        out = self.session.run(None, {self.input_name: blob})[0]  # (1, 84, N)
+        preds = out[0].T                      # (N, 84): cx, cy, w, h, 80 scores
+        scores = preds[:, 4 + PERSON_CLASS_ID]
+        keep = scores >= self.conf
+        if not np.any(keep):
+            return []
+        boxes, scores = preds[keep, :4], scores[keep]
+        # cx,cy,w,h (letterboxed) -> x,y,w,h (original frame)
+        x = (boxes[:, 0] - boxes[:, 2] / 2 - padx) / r
+        y = (boxes[:, 1] - boxes[:, 3] / 2 - pady) / r
+        w = boxes[:, 2] / r
+        h = boxes[:, 3] / r
+        xywh = np.stack([x, y, w, h], axis=1)
+        idx = cv2.dnn.NMSBoxes(xywh.tolist(), scores.tolist(), self.conf, self.iou)
+        H, W = bgr.shape[:2]
+        dets = []
+        for i in np.array(idx).flatten():
+            x1, y1 = max(0, int(x[i])), max(0, int(y[i]))
+            x2, y2 = min(W - 1, int(x[i] + w[i])), min(H - 1, int(y[i] + h[i]))
+            dets.append(Detection((x1, y1, x2, y2), float(scores[i])))
+        return dets
+
+
+def crop_roi(frame: np.ndarray, roi) -> Tuple[np.ndarray, int, int]:
+    h, w = frame.shape[:2]
+    x1, y1 = int(w * roi[0]), int(h * roi[1])
+    x2, y2 = int(w * roi[2]), int(h * roi[3])
+    return frame[y1:y2, x1:x2], x1, y1
+
+
+def annotate(frame, dets: List[Detection], ox: int, oy: int, roi_box) -> np.ndarray:
+    out = frame.copy()
+    cv2.rectangle(out, roi_box[:2], roi_box[2:], (255, 180, 0), 2)
+    for d in dets:
+        x1, y1, x2, y2 = d.box
+        cv2.rectangle(out, (x1 + ox, y1 + oy), (x2 + ox, y2 + oy), (0, 0, 220), 2)
+        cv2.putText(out, f"person {d.conf:.2f}", (x1 + ox, max(15, y1 + oy - 5)),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 220), 1)
+    return out
+
+
+class CameraWorker(threading.Thread):
+    """Grabs frames continuously (so the buffer never goes stale) and runs the
+    detector every `period_s`. Reports (people_count, max_conf) to `on_result`.
+    Reports camera failures through `on_error` and keeps retrying."""
+
+    def __init__(self, detector: PersonDetector, on_result: Callable[[int, float], None],
+                 camera_index=0, size=(640, 480), roi=(0, 0, 1, 1), period_s=0.5,
+                 debug_path: Optional[Path] = None,
+                 on_error: Optional[Callable[[str], None]] = None):
+        super().__init__(daemon=True, name="camera")
+        self.detector = detector
+        self.on_result = on_result
+        self.on_error = on_error or (lambda msg: print(msg))
+        self.camera_index = camera_index
+        self.size = size
+        self.roi = roi
+        self.period_s = period_s
+        self.debug_path = debug_path
+        self._stop = threading.Event()
+
+    def stop(self):
+        self._stop.set()
+
+    def _open(self):
+        cap = cv2.VideoCapture(self.camera_index, cv2.CAP_V4L2)
+        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.size[0])
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.size[1])
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        return cap
+
+    def run(self):
+        while not self._stop.is_set():
+            cap = self._open()
+            if not cap.isOpened():
+                self.on_error(f"camera {self.camera_index} not available, retrying")
+                time.sleep(3)
+                continue
+            last = 0.0
+            while not self._stop.is_set():
+                ok, frame = cap.read()
+                if not ok:
+                    self.on_error("camera read failed, reopening")
+                    break
+                now = time.monotonic()
+                if now - last < self.period_s:
+                    continue
+                last = now
+                crop, ox, oy = crop_roi(frame, self.roi)
+                dets = self.detector.detect(crop)
+                self.on_result(len(dets), max((d.conf for d in dets), default=0.0))
+                if self.debug_path is not None:
+                    h, w = frame.shape[:2]
+                    roi_box = (ox, oy, int(w * self.roi[2]), int(h * self.roi[3]))
+                    self.debug_path.parent.mkdir(parents=True, exist_ok=True)
+                    cv2.imwrite(str(self.debug_path), annotate(frame, dets, ox, oy, roi_box))
+            cap.release()
+            time.sleep(1)

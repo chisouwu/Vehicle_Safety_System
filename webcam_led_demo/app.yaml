@@ -1,0 +1,5 @@
+name: Webcam LED Demo
+description: "Starter app: webcam person detection shown on the UNO Q's onboard LEDs and LED matrix"
+ports: []
+bricks: []
+icon: 👀

@@ -1,0 +1,5 @@
+# No torch/ultralytics: they crash on the UNO Q CPU ("Illegal instruction").
+# The detector runs the exported ONNX model with onnxruntime instead.
+numpy
+onnxruntime
+opencv-python-headless
