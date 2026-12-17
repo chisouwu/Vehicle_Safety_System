@@ -19,9 +19,9 @@ powered USB-C hub.
   so `digitalWrite(LED3_G, LOW)` turns green **on**.
 - `python/main.py` runs on the **Linux side**. Its loop grabs a frame, runs
   YOLO11n (`detector.py`, the same ONNX detector as `uno_q_app`), prints
-  `people=N inference=XX ms`, and calls `Bridge.call("show_people", N)`.
+  `people=N inference=XX ms`, and sends `Bridge.notify("show_people", N)`.
 
-The Bridge is how the two halves talk. Python calls a function by name, and the
+The Bridge is how the two halves talk. Python sends a message naming a function, and the
 sketch registered that name with `Bridge.provide_safe(...)`.
 
 ## Getting it onto the board

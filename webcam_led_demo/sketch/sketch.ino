@@ -1,7 +1,7 @@
 // Webcam LED Demo - MCU side
 //
 // A small starter app for getting code onto the UNO Q. The Linux side
-// (python/main.py) runs YOLO11n on the webcam and calls show_people(count)
+// (python/main.py) runs YOLO11n on the webcam and sends show_people(count)
 // on this sketch about twice a second. This sketch shows the result:
 //
 //   LED3 (RGB)     green = nobody in view, red = person in view
@@ -60,7 +60,7 @@ void setRgb(int r, int g, int b, bool red, bool green, bool blue) {
   digitalWrite(b, blue ? LOW : HIGH);
 }
 
-// Called from Python: Bridge.call("show_people", count)
+// Called from Python: Bridge.notify("show_people", count)
 void showPeople(int count) {
   people = count;
   lastUpdate = millis();
