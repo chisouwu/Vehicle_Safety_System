@@ -45,10 +45,21 @@ sketch registered that name with `Bridge.provide_safe(...)`.
 
 ## If something doesn't work
 
-- **LED4 stays red and the console says `no working camera found`:** the app tries every
-  `/dev/videoN` in order. On the UNO Q, video0 and video1 are usually the built-in video codec,
-  so the C920 is often video2 or higher. Run `ls /dev/video*` over SSH with the camera plugged in
-  and unplugged to see which one is the webcam. If it's there but still not found, the
-  app's Python can't see it. That's the same week-1 check the main app needs.
+**Seeing the Python output without App Lab.** Over SSH (`ssh arduino@<board-ip>`):
+
+```
+arduino-app-cli app list                                # find the app's name, e.g. user:webcam-led-demo
+arduino-app-cli app start user:webcam-led-demo
+arduino-app-cli app logs user:webcam-led-demo --follow  # Ctrl+C to stop watching
+arduino-app-cli app stop user:webcam-led-demo
+```
+
+- **LED4 stays red:** read the logs. Every camera the app tries is listed with its name. On the UNO Q,
+  `/dev/video0`–`video4` are Qualcomm hardware blocks (`ope_*`, `qcom-venus-*`) and are skipped.
+  The C920 is usually `video5`. `ls /dev/v4l/by-id/` lists only real cameras.
+- **`ERROR in loop:` with a traceback:** send it over. The app keeps running after an error.
+- **App Lab can't find the board over Wi-Fi but `ping` works:** check
+  `arduino-app-cli system network-mode status`. If it says `disabled`, run
+  `arduino-app-cli system network-mode enable`. It asks for the board password.
 - **The sketch fails to build on a library:** remove the `libraries:` lines in
   `sketch/sketch.yaml` and let App Lab add them back.

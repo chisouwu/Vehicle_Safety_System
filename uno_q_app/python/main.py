@@ -8,9 +8,11 @@ Threads:
     commands to the MCU. Bridge.call() is not allowed from inside a Bridge
     callback, so every MCU command goes through `mcu_cmds` and this loop.
 """
+import faulthandler
 import queue
 import threading
 import time
+import traceback
 
 from arduino.app_utils import App, Bridge
 
@@ -19,6 +21,7 @@ from blynk_client import BlynkClient
 from detector import CameraWorker, PersonDetector
 from safety_logic import SafetyLogic
 
+faulthandler.enable()  # print a traceback to the logs if Python itself crashes
 lock = threading.Lock()          # SafetyLogic is touched from several threads
 mcu_cmds: "queue.Queue[tuple]" = queue.Queue()
 blynk = BlynkClient(C.blynk_token(), C.BLYNK_SERVER)
@@ -40,7 +43,7 @@ class Outputs:
         mcu_cmds.put(("set_led", name, 1 if on else 0))
 
     def status(self, text):
-        print(f"[status] {text}")
+        print(f"[status] {text}", flush=True)
         blynk.update({C.VPIN_STATUS: text})
 
 
@@ -120,6 +123,15 @@ def push_datastreams(t):
 
 
 def loop():
+    # An exception escaping the loop would stop the whole app, so log it and carry on.
+    try:
+        step()
+    except Exception:
+        print("ERROR in loop:\n" + traceback.format_exc(), flush=True)
+        time.sleep(1)
+
+
+def step():
     t = now()
     with lock:
         logic.tick(t)

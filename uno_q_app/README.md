@@ -116,7 +116,7 @@ alerts are only printed to the App Lab console, which is useful for bench testin
    `[blynk] EVENT ...` for every alert. The last annotated frame is saved to `debug/last.jpg` for aiming the ROI.
 
 **Fallback if the camera isn't visible inside App Lab's Python container:** this hasn't been
-confirmed yet, so check it in week 1. The app scans `/dev/video*` for the first device that returns a frame. On the UNO Q, video0 and video1 are usually the hardware codec, so expect the C920 at video2 or higher. If `no working camera` repeats, run
+confirmed yet, so check it in week 1. The app scans `/dev/video*` for the first device that returns a frame. It skips the UNO Q's Qualcomm hardware blocks (`/dev/video0`–`video4`: `ope_*`, `qcom-venus-*`), so expect the C920 at video5. Read the Python logs over SSH with `arduino-app-cli app logs <app> --follow`. If `no working camera` repeats, run
 `python/main.py` from a venv over SSH while a placeholder App Lab app keeps the
 sketch running. Bridge works from there too.
 

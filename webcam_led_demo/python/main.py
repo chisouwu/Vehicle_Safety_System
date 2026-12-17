@@ -4,8 +4,10 @@ Grabs a webcam frame, counts people with YOLO11n (ONNX), and sends the count
 to the MCU sketch, which shows it on the onboard LEDs and LED matrix.
 Every step is logged to the App Lab console so problems are easy to spot.
 """
+import faulthandler
 import platform
 import time
+import traceback
 from pathlib import Path
 
 import cv2
@@ -15,11 +17,12 @@ from arduino.app_utils import App, Bridge
 from detector import PersonDetector, find_camera, read_frame
 
 HERE = Path(__file__).resolve().parent
-CAMERA_INDEX = "auto"     # tries /dev/videoN in order (on the UNO Q the webcam is often video2+)
+CAMERA_INDEX = "auto"     # finds the real camera (the C920 is usually /dev/video5 on the UNO Q)
 CONF_THRESHOLD = 0.35
 PERIOD_S = 0.5            # how often to run detection
 READ_FAILS_BEFORE_REOPEN = 3
 
+faulthandler.enable()     # if Python itself crashes, print where (shows in the logs)
 started = time.monotonic()
 cap = None
 read_fails = 0
@@ -46,6 +49,15 @@ def send(people):
 
 
 def loop():
+    # An exception escaping the loop would stop the whole app, so log it and carry on.
+    try:
+        step()
+    except Exception:
+        log("ERROR in loop:\n" + traceback.format_exc())
+        time.sleep(1)
+
+
+def step():
     global cap, read_fails, frames
     if cap is None:
         idx, cap = find_camera(CAMERA_INDEX, log=log)

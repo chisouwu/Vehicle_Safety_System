@@ -81,29 +81,56 @@ def _video_name(idx: int) -> str:
         return "?"
 
 
+# Qualcomm hardware blocks that show up as /dev/videoN but are not cameras:
+# "ope_*" (image processing engine) and "qcom-venus-*" (video codec).
+NOT_A_CAMERA = ("ope_", "venus", "qcom", "codec")
+
+
+def _camera_candidates():
+    """Real cameras first, the same way Arduino App Lab picks them.
+
+    1. $VIDEO_DEVICE, which App Lab sets in the app's container
+    2. /dev/v4l/by-id/*index0 (only real USB cameras get a by-id link)
+    3. every other /dev/videoN whose name isn't a Qualcomm hardware block
+    """
+    import glob
+    import os
+    import re
+    out = []
+
+    def add(path):
+        m = re.search(r"video(\d+)$", os.path.realpath(path))
+        if m and int(m.group(1)) not in out:
+            out.append(int(m.group(1)))
+
+    if os.environ.get("VIDEO_DEVICE"):
+        add(os.environ["VIDEO_DEVICE"])
+    for link in sorted(glob.glob("/dev/v4l/by-id/*index0")):
+        add(link)
+    nums = (re.search(r"(\d+)$", p) for p in glob.glob("/dev/video*"))
+    for idx in sorted(int(m.group(1)) for m in nums if m):
+        name = _video_name(idx).lower()
+        if not any(k in name for k in NOT_A_CAMERA):
+            add(f"/dev/video{idx}")
+    return out
+
+
 def find_camera(preferred="auto", size=(640, 480), log=print):
     """Open a USB webcam and return (index, cv2.VideoCapture), or (None, None).
 
-    On the UNO Q, the first /dev/videoN nodes are usually the Qualcomm video
-    encoder/decoder ("venus"), so a USB webcam often appears as /dev/video2 or
-    higher. With preferred="auto", codec nodes are skipped by name and the
-    first remaining node that actually returns a frame is used. Pass a number
-    to force one. Every attempt is logged so a failure can be diagnosed.
+    On the UNO Q, /dev/video0-4 are Qualcomm hardware blocks (image processor
+    and video codec), so the webcam is usually /dev/video5 or higher. With
+    preferred="auto", only real cameras are tried (see _camera_candidates) and
+    the first that returns a frame is used. Pass a number to force one.
     """
-    import glob
-    import re
     if preferred not in (None, "auto"):
         candidates = [int(preferred)]
     else:
-        nums = (re.search(r"(\d+)$", p) for p in glob.glob("/dev/video*"))
-        candidates = sorted(int(m.group(1)) for m in nums if m)
+        candidates = _camera_candidates()
         if not candidates:
-            log("[camera] no /dev/video* devices visible to this program")
+            log("[camera] no camera visible to this program (/dev/v4l/by-id is empty)")
     for idx in candidates:
         name = _video_name(idx)
-        if preferred in (None, "auto") and any(k in name.lower() for k in ("venus", "qcom", "codec")):
-            log(f"[camera] skip /dev/video{idx} ({name}): hardware codec")
-            continue
         cap = cv2.VideoCapture(idx, cv2.CAP_V4L2)
         if not cap.isOpened():
             log(f"[camera] /dev/video{idx} ({name}): could not open")

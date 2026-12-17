@@ -43,8 +43,8 @@ VPIN_IGNITION = "V5"  # Integer 0/1
 DATASTREAM_PERIOD_S = 5.0
 
 # ---------------- Camera + detector ----------------
-# "auto" tries /dev/video0, 1, 2, ... and uses the first that gives a frame
-# (on the UNO Q, video0/video1 are usually the hardware codec, not the webcam).
+# "auto" finds the real camera: App Lab's $VIDEO_DEVICE, then /dev/v4l/by-id,
+# skipping the Qualcomm ope_/venus nodes (the C920 is usually /dev/video5).
 CAMERA_INDEX = os.environ.get("CAMERA_INDEX", "auto")
 CAMERA_SIZE = (640, 480)
 MODEL_PATH = HERE / "models" / "yolo11n_320.onnx"
