@@ -23,6 +23,27 @@ class Detection:
     conf: float
 
 
+def nms(boxes_xyxy: np.ndarray, scores: np.ndarray, iou_thresh: float) -> List[int]:
+    """Plain NumPy non-maximum suppression. Used instead of cv2.dnn.NMSBoxes
+    because the OpenCV build inside App Lab's Python container has no dnn module."""
+    x1, y1, x2, y2 = boxes_xyxy.T
+    areas = np.maximum(0, x2 - x1) * np.maximum(0, y2 - y1)
+    order = scores.argsort()[::-1]
+    keep = []
+    while order.size:
+        i = order[0]
+        keep.append(int(i))
+        rest = order[1:]
+        xx1 = np.maximum(x1[i], x1[rest])
+        yy1 = np.maximum(y1[i], y1[rest])
+        xx2 = np.minimum(x2[i], x2[rest])
+        yy2 = np.minimum(y2[i], y2[rest])
+        inter = np.maximum(0, xx2 - xx1) * np.maximum(0, yy2 - yy1)
+        iou = inter / (areas[i] + areas[rest] - inter + 1e-9)
+        order = rest[iou <= iou_thresh]
+    return keep
+
+
 class PersonDetector:
     def __init__(self, model_path: Path, imgsz: int = 320, conf: float = 0.35,
                  iou: float = 0.45, threads: int = 3):
@@ -62,11 +83,10 @@ class PersonDetector:
         y = (boxes[:, 1] - boxes[:, 3] / 2 - pady) / r
         w = boxes[:, 2] / r
         h = boxes[:, 3] / r
-        xywh = np.stack([x, y, w, h], axis=1)
-        idx = cv2.dnn.NMSBoxes(xywh.tolist(), scores.tolist(), self.conf, self.iou)
+        xyxy = np.stack([x, y, x + w, y + h], axis=1)
         H, W = bgr.shape[:2]
         dets = []
-        for i in np.array(idx).flatten():
+        for i in nms(xyxy, scores, self.iou):
             x1, y1 = max(0, int(x[i])), max(0, int(y[i]))
             x2, y2 = min(W - 1, int(x[i] + w[i])), min(H - 1, int(y[i] + h[i]))
             dets.append(Detection((x1, y1, x2, y2), float(scores[i])))
