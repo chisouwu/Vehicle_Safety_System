@@ -1,0 +1,4 @@
+python/blynk_token.txt
+__pycache__/
+*.pyc
+debug/
