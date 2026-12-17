@@ -43,7 +43,9 @@ VPIN_IGNITION = "V5"  # Integer 0/1
 DATASTREAM_PERIOD_S = 5.0
 
 # ---------------- Camera + detector ----------------
-CAMERA_INDEX = int(os.environ.get("CAMERA_INDEX", "0"))
+# "auto" tries /dev/video0, 1, 2, ... and uses the first that gives a frame
+# (on the UNO Q, video0/video1 are usually the hardware codec, not the webcam).
+CAMERA_INDEX = os.environ.get("CAMERA_INDEX", "auto")
 CAMERA_SIZE = (640, 480)
 MODEL_PATH = HERE / "models" / "yolo11n_320.onnx"
 MODEL_IMGSZ = 320

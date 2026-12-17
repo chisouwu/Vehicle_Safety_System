@@ -10,10 +10,10 @@ from pathlib import Path
 import cv2
 from arduino.app_utils import App, Bridge
 
-from detector import PersonDetector
+from detector import PersonDetector, find_camera
 
 HERE = Path(__file__).resolve().parent
-CAMERA_INDEX = 0          # first USB camera (/dev/video0)
+CAMERA_INDEX = "auto"     # tries /dev/video0, 1, 2... (on the UNO Q the webcam is often video2+)
 CONF_THRESHOLD = 0.35
 PERIOD_S = 0.5            # how often to run detection
 
@@ -21,23 +21,15 @@ detector = PersonDetector(HERE / "models" / "yolo11n_320.onnx", imgsz=320, conf=
 cap = None
 
 
-def open_camera():
-    c = cv2.VideoCapture(CAMERA_INDEX, cv2.CAP_V4L2)
-    c.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-    c.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
-    c.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-    return c if c.isOpened() else None
-
-
 def loop():
     global cap
     if cap is None:
-        cap = open_camera()
+        idx, cap = find_camera(CAMERA_INDEX)
         if cap is None:
-            print(f"camera {CAMERA_INDEX} not found, retrying (LED4 stays red)")
+            print(f"no working camera found ({CAMERA_INDEX}), retrying (LED4 stays red)")
             time.sleep(2)
             return
-        print("camera opened")
+        print(f"camera opened: /dev/video{idx}")
 
     cap.grab()                     # drop the buffered frame so we see "now"
     ok, frame = cap.read()

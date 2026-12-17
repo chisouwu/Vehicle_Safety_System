@@ -73,6 +73,35 @@ class PersonDetector:
         return dets
 
 
+def find_camera(preferred="auto", size=(640, 480)):
+    """Open a USB webcam and return (index, cv2.VideoCapture), or (None, None).
+
+    On the UNO Q, /dev/video0 and /dev/video1 are usually the Qualcomm video
+    encoder/decoder, so a USB webcam often appears as /dev/video2 or higher.
+    With preferred="auto", every /dev/videoN is tried in order and the first
+    one that actually returns a frame is used. Pass a number to force one.
+    """
+    import glob
+    import re
+    if preferred not in (None, "auto"):
+        candidates = [int(preferred)]
+    else:
+        nums = (re.search(r"(\d+)$", p) for p in glob.glob("/dev/video*"))
+        candidates = sorted(int(m.group(1)) for m in nums if m)
+    for idx in candidates:
+        cap = cv2.VideoCapture(idx, cv2.CAP_V4L2)
+        if cap.isOpened():
+            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, size[0])
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, size[1])
+            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            ok, frame = cap.read()
+            if ok and frame is not None:
+                return idx, cap
+        cap.release()
+    return None, None
+
+
 def crop_roi(frame: np.ndarray, roi) -> Tuple[np.ndarray, int, int]:
     h, w = frame.shape[:2]
     x1, y1 = int(w * roi[0]), int(h * roi[1])
@@ -114,21 +143,14 @@ class CameraWorker(threading.Thread):
     def stop(self):
         self._stop.set()
 
-    def _open(self):
-        cap = cv2.VideoCapture(self.camera_index, cv2.CAP_V4L2)
-        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.size[0])
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.size[1])
-        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-        return cap
-
     def run(self):
         while not self._stop.is_set():
-            cap = self._open()
-            if not cap.isOpened():
-                self.on_error(f"camera {self.camera_index} not available, retrying")
+            idx, cap = find_camera(self.camera_index, self.size)
+            if cap is None:
+                self.on_error(f"no working camera (tried {self.camera_index}), retrying")
                 time.sleep(3)
                 continue
+            print(f"[camera] using /dev/video{idx}")
             last = 0.0
             while not self._stop.is_set():
                 ok, frame = cap.read()

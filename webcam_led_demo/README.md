@@ -35,7 +35,7 @@ sketch registered that name with `Bridge.provide_safe(...)`.
 3. Plug the C920 into the powered USB-C hub, and connect the hub to the board.
    Since the board's only USB-C port is now taken, connect App Lab over Wi-Fi.
 4. Press **Run**. The first run takes a few minutes because it installs
-   `onnxruntime` and OpenCV from `requirements.txt`. Watch the console for `camera opened`.
+   `onnxruntime` and OpenCV from `requirements.txt`. Watch the console for `camera opened: /dev/videoN`.
 
 ## Things to try
 
@@ -45,7 +45,10 @@ sketch registered that name with `Bridge.provide_safe(...)`.
 
 ## If something doesn't work
 
-- **LED4 stays red and the console says `camera 0 not found`:** the camera isn't visible to
-  the app's Python. Check `ls /dev/video*` over SSH. This is the same week-1 check the main app needs.
+- **LED4 stays red and the console says `no working camera found`:** the app tries every
+  `/dev/videoN` in order. On the UNO Q, video0 and video1 are usually the built-in video codec,
+  so the C920 is often video2 or higher. Run `ls /dev/video*` over SSH with the camera plugged in
+  and unplugged to see which one is the webcam. If it's there but still not found, the
+  app's Python can't see it. That's the same week-1 check the main app needs.
 - **The sketch fails to build on a library:** remove the `libraries:` lines in
   `sketch/sketch.yaml` and let App Lab add them back.
