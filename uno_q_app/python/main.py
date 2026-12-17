@@ -72,7 +72,7 @@ def on_crash(kind, value):
 
 def on_temp(celsius):
     with lock:
-        logic.on_temp(float(celsius))
+        logic.on_temp(float(celsius), now())
 
 
 def on_imu_ok(ok):
@@ -110,8 +110,9 @@ def push_datastreams(t):
     with lock:
         vals = {C.VPIN_PEOPLE: logic.people,
                 C.VPIN_IGNITION: int(bool(logic.ignition_on))}
-        if logic.temp_c is not None:
-            vals[C.VPIN_TEMP] = round(logic.temp_c, 1)
+        temp_c = logic.current_temp(t)
+        if temp_c is not None:
+            vals[C.VPIN_TEMP] = round(temp_c, 1)
         if logic.gps is not None:
             vals[C.VPIN_LAT] = round(logic.gps.lat, 6)
             vals[C.VPIN_LON] = round(logic.gps.lon, 6)

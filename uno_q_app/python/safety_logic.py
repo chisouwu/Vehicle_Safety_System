@@ -47,6 +47,7 @@ class SafetyLogic:
         self.ignition_changed_at = now
         self.gps: Optional[GpsFix] = None
         self.temp_c: Optional[float] = None
+        self.temp_at = 0.0
 
         self._seen = deque()               # (t, person_seen) samples
         self.people = 0
@@ -113,8 +114,15 @@ class SafetyLogic:
         if fix:
             self.gps = GpsFix(lat, lon, speed, sats, now)
 
-    def on_temp(self, celsius: float):
+    def on_temp(self, celsius: float, now: float):
         self.temp_c = celsius
+        self.temp_at = now
+
+    def current_temp(self, now: float) -> Optional[float]:
+        """Latest reading, or None if the sensor is missing or has gone quiet."""
+        if self.temp_c is None or now - self.temp_at > C.TEMP_STALE_S:
+            return None
+        return self.temp_c
 
     def on_detection(self, people: int, now: float):
         self.people = people
@@ -207,7 +215,8 @@ class SafetyLogic:
             return
 
         alone_for = now - self.present_since
-        hot = self.temp_c is not None and self.temp_c >= C.HOT_CABIN_C
+        temp_c = self.current_temp(now)
+        hot = temp_c is not None and temp_c >= C.HOT_CABIN_C
         if not (hot or alone_for >= C.UNATTENDED_TIMEOUT_S):
             self._set_status("Mode 1: person detected in parked car, monitoring")
             return
@@ -216,9 +225,9 @@ class SafetyLogic:
         self.m1_last_alert = now
         if not self.alarm_on:
             self._start_alarm()
-        reason = (f"cabin is {self.temp_c:.0f} C" if hot
+        reason = (f"cabin is {temp_c:.0f} C" if hot
                   else f"alone for {int(alone_for)} s")
-        temp = f" Cabin {self.temp_c:.0f} C." if self.temp_c is not None else ""
+        temp = f" Cabin {temp_c:.0f} C." if temp_c is not None else ""
         self._alert(C.EVENT_UNATTENDED,
                     f"Person left in parked vehicle ({reason}).{temp}", now)
         self._set_status("Mode 1: UNATTENDED PERSON ALERT")

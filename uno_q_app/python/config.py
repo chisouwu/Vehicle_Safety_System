@@ -36,7 +36,7 @@ EVENT_CRASH = "crash_detected"           # Mode 3, crash not cancelled
 # Datastreams (virtual pins) in the Blynk template.
 VPIN_STATUS = "V0"    # String: current state text
 VPIN_PEOPLE = "V1"    # Integer: people seen in the rear-seat ROI
-VPIN_TEMP = "V2"      # Double: cabin temperature (C), if a sensor exists
+VPIN_TEMP = "V2"      # Double: cabin temperature (C) from the DHT11
 VPIN_LAT = "V3"       # Double
 VPIN_LON = "V4"       # Double
 VPIN_IGNITION = "V5"  # Integer 0/1
@@ -62,6 +62,7 @@ PRESENCE_RATIO = 0.5
 # ---------------- Mode 1: unattended person (parked) ----------------
 PARK_ARM_DELAY_S = 10 if DEMO_MODE else 60       # after ignition off
 HOT_CABIN_C = 30.0                               # alert at once above this
+TEMP_STALE_S = 30.0                              # ignore temp older than this (sensor unplugged)
 UNATTENDED_TIMEOUT_S = 20 if DEMO_MODE else 300  # alert anyway after this
 REALERT_PERIOD_S = 60 if DEMO_MODE else 300
 

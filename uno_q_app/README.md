@@ -28,7 +28,7 @@ uno_q_app/
 | | MCU (STM32, `sketch/`) | Linux (QRB2210, `python/`) |
 |---|---|---|
 | Job | Real-time I/O that must never stall | Vision, decisions, networking |
-| Inputs | End Trip + Panic buttons (debounce, press vs 2 s hold), ignition switch, GPS NMEA on Serial1, Modulino Movement at ~100 Hz | USB webcam (C920) frames |
+| Inputs | End Trip + Panic buttons (debounce, press vs 2 s hold), ignition switch, GPS NMEA on Serial1, Modulino Movement at ~100 Hz, DHT11 every 5 s | USB webcam (C920) frames |
 | Logic | Crash detection: impact (\|a\| ≥ 2.5 g) and rollover (tilt ≥ 60° for 1.5 s). Starts the loud alarm by itself on a panic hold | Mode state machine, presence smoothing, alert text with GPS link |
 | Outputs | Buzzer patterns, status/alert LEDs | Blynk events (push notifications) and datastreams |
 
@@ -51,7 +51,7 @@ threshold to 0.20 gave 90% / 100% / 80%.
 
 1. **Unattended person (parked).** Arms 60 s after the ignition switch goes OFF (10 s in demo mode).
    If a person is present in more than half the frames over 6 s, and either the
-   cabin is ≥ 30 °C (only if a Modulino Thermo is plugged in) or the person has been
+   cabin is ≥ 30 °C (DHT11) or the person has been
    there for 5 min (20 s in demo mode): alarm + `unattended_person` push. It repeats every
    5 min. The alarm clears when the cabin is empty or the ignition goes ON.
 2. **Rideshare passenger.** Press End Trip. After 10 s (5 s in demo mode), if the rear-seat ROI still has
@@ -74,7 +74,8 @@ The UNO Q headers are **3.3 V logic**. D3, A0 and A1 are not 5 V tolerant, so th
 | Part | Connection |
 |---|---|
 | Modulino Movement | Qwiic cable to the UNO Q Qwiic connector (that's `Wire1`; `Modulino.begin()` picks it) |
-| Modulino Thermo (optional) | Daisy-chain from the Movement's second Qwiic port |
+| DHT11 temperature sensor | VCC → **3.3V**, GND → GND, DATA → **D5**, 10 kΩ pull-up DATA → 3.3V (most 3-pin DHT11 modules already have it). The sketch reads it with its own small driver because the usual DHT libraries are reported to return NaN on the UNO Q |
+| Modulino Thermo (alternative) | If one is plugged into the Qwiic chain the sketch uses it instead of the DHT11 |
 | GT-U7 GPS | VCC → 5V, GND → GND, **TX → D0** (Serial1 RX), 9600 baud. Leave GPS RX unconnected: the Zephyr boot log comes out of D1 |
 | End Trip button | D2 ↔ GND (internal pull-up) |
 | Panic button (concealed) | D4 ↔ GND |
@@ -123,7 +124,7 @@ sketch running. Bridge works from there too.
 
 ```
 pip install numpy onnxruntime opencv-python-headless requests pytest
-pytest uno_q_app/tests                     # 19 tests: all three modes + Blynk client
+pytest uno_q_app/tests                     # 20 tests: all three modes + Blynk client
 python uno_q_app/tools/evaluate_onnx.py    # detector accuracy + speed on the sample images
 ```
 
@@ -132,7 +133,7 @@ python uno_q_app/tools/evaluate_onnx.py    # detector accuracy + speed on the sa
 | Week | Task |
 |---|---|
 | 1 | UNO Q setup in App Lab, Wi-Fi (campus or hotspot), Blink. Confirm the C920 works from Python (`cv2.VideoCapture`) through the powered hub. Run `evaluate_onnx.py` **on the board** to measure inference time |
-| 2 | Wire the buttons, ignition switch, buzzer and LEDs. Mount the camera and set `ROI` on the rear seat using `debug/last.jpg`. Mode 1 working with console alerts |
+| 2 | Wire the buttons, ignition switch, buzzer, LEDs and DHT11 (check `temp` readings in the console). Mount the camera and set `ROI` on the rear seat using `debug/last.jpg`. Mode 1 working with console alerts |
 | 3 | GT-U7 on Serial1 (needs a sky view for a first fix; can take minutes outdoors). Modulino Movement crash + rollover tuning. Mode 3 panic (two-step and hold) and crash countdown |
 | 4 | Blynk template, events and phone notifications. Mode 2 (End Trip check). Datastreams dashboard |
 | 5 | Full integration testing of all three modes in `DEMO_MODE`. Record the demo video |

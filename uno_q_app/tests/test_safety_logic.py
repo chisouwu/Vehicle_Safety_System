@@ -50,8 +50,12 @@ def test_mode1_timer_alert_when_no_temp_sensor():
 
 def test_mode1_hot_cabin_alerts_immediately_after_arm_delay():
     lg, out = make(ignition=False)
-    lg.on_temp(35.0)
-    feed_people(lg, 1, 0, C.PARK_ARM_DELAY_S + 2)
+    t = 0.0
+    while t <= C.PARK_ARM_DELAY_S + 2:
+        lg.on_temp(35.0, t)  # sensor reports every few seconds
+        lg.on_detection(1, t)
+        lg.tick(t)
+        t += 0.5
     assert out.codes() == [C.EVENT_UNATTENDED]
     assert "35 C" in out.alerts[0][1]
 
@@ -162,3 +166,12 @@ def test_crash_ignored_when_parked():
     lg.on_crash("impact", 3.9, 0)
     lg.tick(100)
     assert C.EVENT_CRASH not in out.codes()
+
+
+def test_stale_temperature_is_ignored():
+    lg, out = make(ignition=True)
+    lg.on_temp(40.0, 0)  # one hot reading, then the sensor goes quiet
+    t_off = C.TEMP_STALE_S + 5
+    lg.on_ignition(False, t_off)
+    feed_people(lg, 1, t_off, t_off + C.PARK_ARM_DELAY_S + 2)
+    assert out.alerts == []  # would have alerted at once if 40 C were trusted

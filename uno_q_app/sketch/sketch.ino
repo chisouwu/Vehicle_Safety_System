@@ -13,7 +13,7 @@
 //   "button"     name(String), kind(String)      name: "end_trip" | "panic"
 //                                                kind: "press" | "hold"
 //   "crash"      kind(String), peak_g(float)     kind: "impact" | "rollover"
-//   "temp"       celsius(float)                  (only if a Modulino Thermo is found)
+//   "temp"       celsius(float)                  (DHT11 on D5, or a Modulino Thermo)
 //   "imu_ok"     ok(int 0/1)                     (once at boot)
 //
 // Functions Linux can call (Bridge.provide_safe):
@@ -32,6 +32,7 @@ const int PIN_IGNITION = 7;   // toggle switch to GND: closed = car ON
 const int PIN_BUZZER   = 6;   // to NPN transistor base via 1k (active buzzer)
 const int PIN_LED_OK   = 8;   // green status LED via 220R
 const int PIN_LED_ALERT = 9;  // red alert LED via 220R
+const int PIN_DHT      = 5;   // DHT11 data (powered from 3.3V, 10k pull-up to 3.3V)
 // GPS: GT-U7 TX -> D0 (Serial1 RX). GPS RX is left unconnected on purpose:
 // the Zephyr boot log is printed on D1 at every MCU reset.
 
@@ -209,13 +210,56 @@ void pollGps(unsigned long now) {
                 gps.satellites.isValid() ? (int)gps.satellites.value() : 0);
 }
 
-// ---------------- Temperature (optional Modulino Thermo) ----------------
+// ---------------- Temperature: DHT11 (or a Modulino Thermo if one is found) ----------------
+// Hand-written DHT11 reader. The common DHT libraries are unreliable on the
+// UNO Q's Zephyr core (forum reports of NaN readings), so this one only uses
+// micros() and checks the checksum; a bad read is simply skipped and retried
+// on the next period. Interrupts are left on so the Bridge never loses data.
 unsigned long lastTempAt = 0;
+int dhtFailStreak = 0;
+
+// Waits while the pin is at `level`; returns how long that took (us), or -1 on timeout.
+static long dhtWhile(int level, unsigned long timeoutUs) {
+  unsigned long t0 = micros();
+  while (digitalRead(PIN_DHT) == level) {
+    if ((micros() - t0) > timeoutUs) return -1;
+  }
+  return (long)(micros() - t0);
+}
+
+// Returns true and fills celsius on a good read.
+bool readDht11(float& celsius) {
+  uint8_t data[5] = {0, 0, 0, 0, 0};
+  pinMode(PIN_DHT, OUTPUT);
+  digitalWrite(PIN_DHT, LOW);
+  delay(20);                          // start signal: >= 18 ms low
+  pinMode(PIN_DHT, INPUT_PULLUP);
+  if (dhtWhile(HIGH, 200) < 0) return false;   // sensor pulls low
+  if (dhtWhile(LOW, 200) < 0) return false;    // ~80 us low
+  if (dhtWhile(HIGH, 200) < 0) return false;   // ~80 us high
+  for (int i = 0; i < 40; i++) {
+    if (dhtWhile(LOW, 200) < 0) return false;  // ~50 us low before each bit
+    long high = dhtWhile(HIGH, 200);           // ~27 us = 0, ~70 us = 1
+    if (high < 0) return false;
+    data[i / 8] <<= 1;
+    if (high > 45) data[i / 8] |= 1;
+  }
+  if ((uint8_t)(data[0] + data[1] + data[2] + data[3]) != data[4]) return false;
+  celsius = data[2] + (data[3] & 0x0F) * 0.1f;
+  if (data[3] & 0x80) celsius = -celsius;
+  return celsius > -20 && celsius < 80;        // DHT11 range sanity check
+}
 
 void pollTemp(unsigned long now) {
-  if (!thermoOk || (now - lastTempAt) < TEMP_PERIOD_MS) return;
+  if ((now - lastTempAt) < TEMP_PERIOD_MS) return;  // DHT11 needs >= 1 s between reads
   lastTempAt = now;
-  float c = thermo.getTemperature();
+  float c = NAN;
+  if (thermoOk) {
+    c = thermo.getTemperature();
+  } else if (dhtFailStreak < 20) {     // stop trying if no DHT11 is wired
+    if (readDht11(c)) dhtFailStreak = 0;
+    else { dhtFailStreak++; c = NAN; }
+  }
   if (!isnan(c)) Bridge.notify("temp", c);
 }
 
@@ -226,6 +270,7 @@ void setup() {
   pinMode(PIN_BUZZER, OUTPUT);
   pinMode(PIN_LED_OK, OUTPUT);
   pinMode(PIN_LED_ALERT, OUTPUT);
+  pinMode(PIN_DHT, INPUT_PULLUP);
   digitalWrite(PIN_BUZZER, LOW);
 
   Serial1.begin(9600);  // GT-U7 / NEO-6M default baud
