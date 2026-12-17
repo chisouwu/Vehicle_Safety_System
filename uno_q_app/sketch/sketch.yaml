@@ -1,0 +1,12 @@
+# App Lab normally writes this file when you add libraries in the
+# "Sketch Libraries" panel. If the build complains, delete the libraries
+# block and add Arduino_Modulino and TinyGPSPlus from that panel instead.
+profiles:
+  default:
+    fqbn: arduino:zephyr:unoq
+    platforms:
+      - platform: arduino:zephyr
+    libraries:
+      - Arduino_Modulino (0.10.0)
+      - TinyGPSPlus (1.1.0)
+default_profile: default
