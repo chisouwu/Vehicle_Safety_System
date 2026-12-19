@@ -13,7 +13,7 @@
 //   "button"     name(String), kind(String)      name: "end_trip" | "panic"
 //                                                kind: "press" | "hold"
 //   "crash"      kind(String), peak_g(float)     kind: "impact" | "rollover"
-//   "temp"       celsius(float)                  (DHT11 on D5, or a Modulino Thermo)
+//   "temp"       celsius(float)                  (DHT11 on D5)
 //   "imu_ok"     ok(int 0/1)                     (once at boot)
 //
 // Functions Linux can call (Bridge.provide_safe):
@@ -21,8 +21,8 @@
 //   "set_led"    name(String), on(int 0/1):  name "status" | "alert"
 
 #include <Arduino_RouterBridge.h>
-#include <Arduino_Modulino.h>
-#include <TinyGPSPlus.h>
+#include <Wire.h>
+#include <Arduino_LSM6DSOX.h>   // the IMU chip on the Modulino Movement
 #include <math.h>
 
 // ---------------- Pins (see README wiring table) ----------------
@@ -48,11 +48,11 @@ const unsigned long GPS_PERIOD_MS = 1000;
 const unsigned long TEMP_PERIOD_MS = 5000;
 const unsigned long IGN_PERIOD_MS = 5000;
 
-ModulinoMovement imu;
-ModulinoThermo thermo;
-TinyGPSPlus gps;
+// Modulino Movement = an LSM6DSOX at I2C address 0x6A on the Qwiic bus (Wire1).
+// Driving the chip directly avoids the Arduino_Modulino library, which pulls
+// in drivers for every Modulino (and failed to build in App Lab).
+LSM6DSOXClass imu(Wire1, 0x6A);
 bool imuOk = false;
-bool thermoOk = false;
 
 // ---------------- Buttons ----------------
 struct Button {
@@ -166,9 +166,9 @@ float peakG = 0;
 void pollImu(unsigned long now) {
   if (!imuOk || (now - lastImuAt) < IMU_PERIOD_MS) return;
   lastImuAt = now;
-  if (!imu.update()) return;
+  float ax, ay, az;
+  if (!imu.accelerationAvailable() || !imu.readAcceleration(ax, ay, az)) return;  // in g, +/-4 g range
 
-  float ax = imu.getX(), ay = imu.getY(), az = imu.getZ();
   float mag = sqrtf(ax * ax + ay * ay + az * az);
 
   // Impact: acceleration magnitude spike.
@@ -196,21 +196,79 @@ void pollImu(unsigned long now) {
 }
 
 // ---------------- GPS ----------------
+// Minimal NMEA parser (RMC for position/speed, GGA for satellites) so no GPS
+// library is needed. Sentences with a bad checksum are ignored.
 unsigned long lastGpsAt = 0;
+char nmea[100];
+int nmeaLen = 0;
+bool gpsFix = false;
+double gpsLat = 0, gpsLon = 0;
+float gpsKmh = 0;
+int gpsSats = 0;
+unsigned long gpsFixAt = 0;
 
-void pollGps(unsigned long now) {
-  while (Serial1.available()) gps.encode(Serial1.read());
-  if ((now - lastGpsAt) < GPS_PERIOD_MS) return;
-  lastGpsAt = now;
-  bool fix = gps.location.isValid() && gps.location.age() < 5000;
-  Bridge.notify("gps", fix ? 1 : 0,
-                fix ? gps.location.lat() : 0.0,
-                fix ? gps.location.lng() : 0.0,
-                gps.speed.isValid() ? gps.speed.kmph() : 0.0,
-                gps.satellites.isValid() ? (int)gps.satellites.value() : 0);
+static double nmeaCoord(const char* v, const char* hemi) {
+  // ddmm.mmmm or dddmm.mmmm -> signed decimal degrees
+  if (!*v || !*hemi) return 0;
+  double raw = atof(v);
+  int deg = (int)(raw / 100);
+  double out = deg + (raw - deg * 100) / 60.0;
+  return (*hemi == 'S' || *hemi == 'W') ? -out : out;
 }
 
-// ---------------- Temperature: DHT11 (or a Modulino Thermo if one is found) ----------------
+static void handleNmea(char* line) {
+  char* star = strchr(line, '*');
+  if (line[0] != '$' || !star) return;
+  uint8_t sum = 0;
+  for (char* p = line + 1; p < star; p++) sum ^= (uint8_t)*p;
+  if (sum != (uint8_t)strtol(star + 1, nullptr, 16)) return;
+  *star = 0;
+
+  const char* f[20];
+  int n = 0;
+  f[n++] = line + 1;
+  for (char* p = line + 1; *p && n < 20; p++) {
+    if (*p == ',') { *p = 0; f[n++] = p + 1; }
+  }
+  const char* type = f[0] + 2;  // skip talker ID: GPRMC / GNRMC -> RMC
+  if (strcmp(type, "RMC") == 0 && n >= 8) {
+    if (f[2][0] == 'A') {
+      gpsLat = nmeaCoord(f[3], f[4]);
+      gpsLon = nmeaCoord(f[5], f[6]);
+      gpsKmh = atof(f[7]) * 1.852f;
+      gpsFix = true;
+      gpsFixAt = millis();
+    } else {
+      gpsFix = false;
+    }
+  } else if (strcmp(type, "GGA") == 0 && n >= 8) {
+    gpsSats = atoi(f[7]);
+  }
+}
+
+void pollGps(unsigned long now) {
+  while (Serial1.available()) {
+    char c = Serial1.read();
+    if (c == '\n' || c == '\r') {
+      if (nmeaLen > 0) {
+        nmea[nmeaLen] = 0;
+        handleNmea(nmea);
+        nmeaLen = 0;
+      }
+    } else if (nmeaLen < (int)sizeof(nmea) - 1) {
+      nmea[nmeaLen++] = c;
+    } else {
+      nmeaLen = 0;  // overlong line: drop it
+    }
+  }
+  if ((now - lastGpsAt) < GPS_PERIOD_MS) return;
+  lastGpsAt = now;
+  bool fix = gpsFix && (now - gpsFixAt) < 5000;
+  Bridge.notify("gps", fix ? 1 : 0, fix ? gpsLat : 0.0, fix ? gpsLon : 0.0,
+                fix ? gpsKmh : 0.0f, gpsSats);
+}
+
+// ---------------- Temperature: DHT11 ----------------
 // Hand-written DHT11 reader. The common DHT libraries are unreliable on the
 // UNO Q's Zephyr core (forum reports of NaN readings), so this one only uses
 // micros() and checks the checksum; a bad read is simply skipped and retried
@@ -254,9 +312,7 @@ void pollTemp(unsigned long now) {
   if ((now - lastTempAt) < TEMP_PERIOD_MS) return;  // DHT11 needs >= 1 s between reads
   lastTempAt = now;
   float c = NAN;
-  if (thermoOk) {
-    c = thermo.getTemperature();
-  } else if (dhtFailStreak < 20) {     // stop trying if no DHT11 is wired
+  if (dhtFailStreak < 20) {     // stop trying if no DHT11 is wired
     if (readDht11(c)) dhtFailStreak = 0;
     else { dhtFailStreak++; c = NAN; }
   }
@@ -279,9 +335,9 @@ void setup() {
   Bridge.provide_safe("set_buzzer", rpcSetBuzzer);
   Bridge.provide_safe("set_led", rpcSetLed);
 
-  Modulino.begin();     // Qwiic connector = Wire1 on the UNO Q
+  Wire1.begin();        // Qwiic connector = Wire1 on the UNO Q
+  Wire1.setClock(100000);
   imuOk = imu.begin();
-  thermoOk = thermo.begin();
   Bridge.notify("imu_ok", imuOk ? 1 : 0);
 
   setBuzzer(BZ_CHIRP);  // boot beep
