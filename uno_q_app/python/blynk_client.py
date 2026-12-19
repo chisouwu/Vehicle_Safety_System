@@ -32,6 +32,8 @@ class BlynkClient:
         self.enabled = bool(token)
         if not self.enabled:
             self.log("[blynk] no auth token set: alerts will only be printed")
+        else:
+            self.log(f"[blynk] server {server}, token {token[:4]}... ({len(token)} chars)")
         self._thread.start()
 
     # ---- public, non-blocking ----
@@ -61,6 +63,9 @@ class BlynkClient:
             return True
         # 400 = bad token / unknown event code: retrying won't help.
         self.log(f"[blynk] {kind} HTTP {r.status_code}: {r.text[:120]}")
+        if "Invalid token" in r.text:
+            self.log("[blynk] check the token is the current one from Device Info, and that "
+                     "python/blynk_server.txt names your region's server (e.g. ny3.blynk.cloud)")
         return r.status_code == 400
 
     def _run(self):
