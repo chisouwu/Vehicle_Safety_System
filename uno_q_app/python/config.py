@@ -12,17 +12,28 @@ DEMO_MODE = True
 
 # ---------------- Blynk ----------------
 # Token: env var BLYNK_AUTH_TOKEN, or a one-line file python/blynk_token.txt
-# (git-ignored). Use the regional host shown in your Blynk device info if it
-# isn't the default, e.g. "ny3.blynk.cloud".
-BLYNK_SERVER = os.environ.get("BLYNK_SERVER", "blynk.cloud")
+# (git-ignored).
+# Server: Blynk accounts live on a regional server, and a token sent to the
+# wrong one is answered with "Invalid token". The region is shown at the
+# bottom right of the Blynk Console (e.g. NY3 -> "ny3.blynk.cloud"). Set it in
+# env var BLYNK_SERVER or a one-line file python/blynk_server.txt (git-ignored).
+
+
+def _read_setting(env: str, filename: str, default: str = "") -> str:
+    val = os.environ.get(env, "")
+    f = HERE / filename
+    if not val and f.exists():
+        val = f.read_text(encoding="utf-8-sig")  # -sig drops a Windows BOM
+    # forgive stray spaces, newlines and quotes around the value
+    return val.strip().strip("'\"<>").strip() or default
+
+
+BLYNK_SERVER = _read_setting("BLYNK_SERVER", "blynk_server.txt", "blynk.cloud") \
+    .removeprefix("https://").removeprefix("http://").rstrip("/")
 
 
 def blynk_token() -> str:
-    tok = os.environ.get("BLYNK_AUTH_TOKEN", "").strip()
-    if tok:
-        return tok
-    f = HERE / "blynk_token.txt"
-    return f.read_text().strip() if f.exists() else ""
+    return _read_setting("BLYNK_AUTH_TOKEN", "blynk_token.txt")
 
 
 # Event codes. Create events with exactly these codes in the Blynk template

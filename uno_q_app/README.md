@@ -100,8 +100,9 @@ drop). A production version would set ±16 g.
    notifications to the device owner, and add emergency contacts as users in your organization.
 4. Create a **Device** from the template and copy its **Auth Token**.
 5. On the UNO Q, put the token in `python/blynk_token.txt` (git-ignored) or set the
-   `BLYNK_AUTH_TOKEN` environment variable. If Device Info shows a regional server
-   (e.g. `ny3.blynk.cloud`), set `BLYNK_SERVER` to it.
+   `BLYNK_AUTH_TOKEN` environment variable. Put your account's **regional server** in
+   `python/blynk_server.txt`. It's shown at the bottom right of the Blynk Console; for example, `NY3`
+   means `ny3.blynk.cloud`. A token sent to the wrong region gets `Invalid token`.
 6. Install the Blynk IoT app on the phone and log in with the same account.
 
 Check the free plan's message/event limits before the demo. With no token set,
