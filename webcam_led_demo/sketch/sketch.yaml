@@ -1,15 +1,8 @@
-# Arduino_RouterBridge and Arduino_LED_Matrix ship with the UNO Q core.
-# The four libraries below are the Bridge's dependencies (same list App Lab
-# writes for its own examples). If App Lab can't resolve a version, remove
-# the line and let App Lab add it back.
+# No extra libraries: Arduino_RouterBridge and Arduino_LED_Matrix come with
+# the UNO Q core, and the platform pins the Bridge's own dependencies.
 profiles:
   default:
     fqbn: arduino:zephyr:unoq
     platforms:
       - platform: arduino:zephyr
-    libraries:
-      - MsgPack (0.4.2)
-      - DebugLog (0.8.4)
-      - ArxContainer (0.7.0)
-      - ArxTypeTraits (0.3.1)
 default_profile: default

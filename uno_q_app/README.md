@@ -8,7 +8,7 @@ uno_q_app/
 ├── app.yaml                  App Lab app manifest
 ├── sketch/                   MCU side (STM32U585, Zephyr core)
 │   ├── sketch.ino            buttons, ignition switch, buzzer, LEDs, GPS, crash detection
-│   └── sketch.yaml           board + libraries (Arduino_Modulino, TinyGPSPlus)
+│   └── sketch.yaml           board + one library (Arduino_LSM6DSOX); GPS and DHT11 parsing are built in
 ├── python/                   Linux side (Qualcomm QRB2210, Debian)
 │   ├── main.py               App Lab entry point: wires Bridge + camera + Blynk together
 │   ├── safety_logic.py       the three modes as one state machine (no hardware imports)
@@ -73,9 +73,8 @@ The UNO Q headers are **3.3 V logic**. D3, A0 and A1 are not 5 V tolerant, so th
 
 | Part | Connection |
 |---|---|
-| Modulino Movement | Qwiic cable to the UNO Q Qwiic connector (that's `Wire1`; `Modulino.begin()` picks it) |
+| Modulino Movement | Qwiic cable to the UNO Q Qwiic connector (`Wire1`). The sketch talks to its LSM6DSOX chip (address 0x6A) directly |
 | DHT11 temperature sensor | VCC → **3.3V**, GND → GND, DATA → **D5**, 10 kΩ pull-up DATA → 3.3V (most 3-pin DHT11 modules already have it). The sketch reads it with its own small driver because the usual DHT libraries are reported to return NaN on the UNO Q |
-| Modulino Thermo (alternative) | If one is plugged into the Qwiic chain the sketch uses it instead of the DHT11 |
 | GT-U7 GPS | VCC → 5V, GND → GND, **TX → D0** (Serial1 RX), 9600 baud. Leave GPS RX unconnected: the Zephyr boot log comes out of D1 |
 | End Trip button | D2 ↔ GND (internal pull-up) |
 | Panic button (concealed) | D4 ↔ GND |
@@ -87,7 +86,7 @@ The UNO Q headers are **3.3 V logic**. D3, A0 and A1 are not 5 V tolerant, so th
 
 Mount the Modulino Movement flat, label side up, so rollover detection reads tilt correctly.
 
-**Sensor range:** the Modulino library sets the IMU to ±4 g, so a real crash
+**Sensor range:** the Arduino_LSM6DSOX library sets the IMU to ±4 g, so a real crash
 saturates it at 4 g. A 2.5 g threshold works for a desk demo (a sharp tap or
 drop). A production version would set ±16 g.
 
@@ -111,7 +110,7 @@ alerts are only printed to the App Lab console, which is useful for bench testin
 ## Running
 
 1. Copy `uno_q_app/` to the board (App Lab → *My Apps* → import, or into `~/ArduinoApps/`).
-2. In App Lab, check *Sketch Libraries* shows **Arduino_Modulino** and **TinyGPSPlus**. If the build can't resolve the versions in `sketch.yaml`, add them from that panel.
+2. The sketch needs one library, **Arduino_LSM6DSOX**, listed in `sketch.yaml`. If App Lab can't resolve that version, add it from the *Sketch Libraries* panel. Don't add Arduino_Modulino, TinyGPSPlus or the Bridge's own libraries (MsgPack, Arx*): Modulino pulls in drivers that don't build here, and pinning the Bridge libraries conflicts with the platform.
 3. Plug in the webcam before you start the app. Press Run. The console shows `[status] ...` lines and
    `[blynk] EVENT ...` for every alert. The last annotated frame is saved to `debug/last.jpg` for aiming the ROI.
 
