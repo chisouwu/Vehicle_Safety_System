@@ -15,6 +15,7 @@
 //   "crash"      kind(String), peak_g(float)     kind: "impact" | "rollover"
 //   "temp"       celsius(float)                  (DHT11 on D5)
 //   "imu_ok"     ok(int 0/1)                     (once at boot)
+//   "diag"       text(String)                    (every 5 s: GPS + DHT11 health)
 //
 // Functions Linux can call (Bridge.provide_safe):
 //   "set_buzzer" pattern(String): "off" | "chirp" | "countdown" | "alarm"
@@ -206,6 +207,7 @@ double gpsLat = 0, gpsLon = 0;
 float gpsKmh = 0;
 int gpsSats = 0;
 unsigned long gpsFixAt = 0;
+unsigned long gpsBytes = 0, gpsSentences = 0, gpsBadSum = 0, gpsRmc = 0;  // diagnostics
 
 static double nmeaCoord(const char* v, const char* hemi) {
   // ddmm.mmmm or dddmm.mmmm -> signed decimal degrees
@@ -221,8 +223,9 @@ static void handleNmea(char* line) {
   if (line[0] != '$' || !star) return;
   uint8_t sum = 0;
   for (char* p = line + 1; p < star; p++) sum ^= (uint8_t)*p;
-  if (sum != (uint8_t)strtol(star + 1, nullptr, 16)) return;
+  if (sum != (uint8_t)strtol(star + 1, nullptr, 16)) { gpsBadSum++; return; }
   *star = 0;
+  gpsSentences++;
 
   const char* f[20];
   int n = 0;
@@ -232,6 +235,7 @@ static void handleNmea(char* line) {
   }
   const char* type = f[0] + 2;  // skip talker ID: GPRMC / GNRMC -> RMC
   if (strcmp(type, "RMC") == 0 && n >= 8) {
+    gpsRmc++;
     if (f[2][0] == 'A') {
       gpsLat = nmeaCoord(f[3], f[4]);
       gpsLon = nmeaCoord(f[5], f[6]);
@@ -249,6 +253,7 @@ static void handleNmea(char* line) {
 void pollGps(unsigned long now) {
   while (Serial1.available()) {
     char c = Serial1.read();
+    gpsBytes++;
     if (c == '\n' || c == '\r') {
       if (nmeaLen > 0) {
         nmea[nmeaLen] = 0;
@@ -270,53 +275,86 @@ void pollGps(unsigned long now) {
 
 // ---------------- Temperature: DHT11 ----------------
 // Hand-written DHT11 reader. The common DHT libraries are unreliable on the
-// UNO Q's Zephyr core (forum reports of NaN readings), so this one only uses
-// micros() and checks the checksum; a bad read is simply skipped and retried
-// on the next period. Interrupts are left on so the Bridge never loses data.
+// UNO Q's Zephyr core (forum reports of NaN readings). Instead of following
+// the handshake step by step (which breaks if pinMode() is slow and the
+// sensor's first response pulse is missed), it records the length of every
+// HIGH pulse for ~8 ms after the start signal and decodes the LAST 40 of
+// them: ~27 us = 0, ~70 us = 1. The checksum rejects any bad read.
+// Interrupts stay on so the Bridge never loses data.
 unsigned long lastTempAt = 0;
 int dhtFailStreak = 0;
+int dhtLastPulses = 0;         // diagnostics: HIGH pulses seen in the last read
+const char* dhtLastError = "none yet";
+float dhtLastC = NAN;
 
-// Waits while the pin is at `level`; returns how long that took (us), or -1 on timeout.
-static long dhtWhile(int level, unsigned long timeoutUs) {
-  unsigned long t0 = micros();
-  while (digitalRead(PIN_DHT) == level) {
-    if ((micros() - t0) > timeoutUs) return -1;
-  }
-  return (long)(micros() - t0);
-}
-
-// Returns true and fills celsius on a good read.
 bool readDht11(float& celsius) {
-  uint8_t data[5] = {0, 0, 0, 0, 0};
+  const int MAXP = 48;
+  uint16_t highUs[MAXP];
+  int n = 0;
+
   pinMode(PIN_DHT, OUTPUT);
   digitalWrite(PIN_DHT, LOW);
-  delay(20);                          // start signal: >= 18 ms low
+  delay(20);                           // start signal: >= 18 ms low
   pinMode(PIN_DHT, INPUT_PULLUP);
-  if (dhtWhile(HIGH, 200) < 0) return false;   // sensor pulls low
-  if (dhtWhile(LOW, 200) < 0) return false;    // ~80 us low
-  if (dhtWhile(HIGH, 200) < 0) return false;   // ~80 us high
-  for (int i = 0; i < 40; i++) {
-    if (dhtWhile(LOW, 200) < 0) return false;  // ~50 us low before each bit
-    long high = dhtWhile(HIGH, 200);           // ~27 us = 0, ~70 us = 1
-    if (high < 0) return false;
-    data[i / 8] <<= 1;
-    if (high > 45) data[i / 8] |= 1;
+
+  unsigned long start = micros();
+  int last = digitalRead(PIN_DHT);
+  unsigned long riseAt = 0;
+  while ((micros() - start) < 8000 && n < MAXP) {
+    int v = digitalRead(PIN_DHT);
+    if (v != last) {
+      unsigned long t = micros();
+      if (v == HIGH) riseAt = t;
+      else if (riseAt) highUs[n++] = (uint16_t)(t - riseAt);
+      last = v;
+    }
   }
-  if ((uint8_t)(data[0] + data[1] + data[2] + data[3]) != data[4]) return false;
+  dhtLastPulses = n;
+  if (n < 40) { dhtLastError = n == 0 ? "no response (wiring/power?)" : "too few pulses"; return false; }
+
+  uint8_t data[5] = {0, 0, 0, 0, 0};
+  int first = n - 40;
+  for (int i = 0; i < 40; i++) {
+    data[i / 8] <<= 1;
+    if (highUs[first + i] > 48) data[i / 8] |= 1;
+  }
+  if ((uint8_t)(data[0] + data[1] + data[2] + data[3]) != data[4]) { dhtLastError = "checksum"; return false; }
   celsius = data[2] + (data[3] & 0x0F) * 0.1f;
   if (data[3] & 0x80) celsius = -celsius;
-  return celsius > -20 && celsius < 80;        // DHT11 range sanity check
+  if (celsius < -20 || celsius > 80) { dhtLastError = "out of range"; return false; }
+  dhtLastError = "ok";
+  return true;
 }
 
 void pollTemp(unsigned long now) {
-  if ((now - lastTempAt) < TEMP_PERIOD_MS) return;  // DHT11 needs >= 1 s between reads
+  // DHT11 needs >= 1 s between reads; back off to 30 s if it keeps failing
+  unsigned long period = dhtFailStreak >= 10 ? 30000 : TEMP_PERIOD_MS;
+  if ((now - lastTempAt) < period) return;
   lastTempAt = now;
   float c = NAN;
-  if (dhtFailStreak < 20) {     // stop trying if no DHT11 is wired
-    if (readDht11(c)) dhtFailStreak = 0;
-    else { dhtFailStreak++; c = NAN; }
+  if (readDht11(c)) {
+    dhtFailStreak = 0;
+    dhtLastC = c;
+    Bridge.notify("temp", c);
+  } else {
+    dhtFailStreak++;
   }
-  if (!isnan(c)) Bridge.notify("temp", c);
+}
+
+// ---------------- Diagnostics ----------------
+// Every 5 s: what the GPS UART and the DHT11 are doing, so problems show up
+// in the Python log ("[diag] ...") without a serial monitor.
+unsigned long lastDiagAt = 0;
+
+void sendDiag(unsigned long now) {
+  if ((now - lastDiagAt) < 5000) return;
+  lastDiagAt = now;
+  String msg = "gps bytes=" + String(gpsBytes) + " sentences=" + String(gpsSentences) +
+               " badsum=" + String(gpsBadSum) + " rmc=" + String(gpsRmc) +
+               " fix=" + String(gpsFix ? 1 : 0) + " sats=" + String(gpsSats) +
+               " | dht " + String(dhtLastError) + " pulses=" + String(dhtLastPulses) +
+               " fails=" + String(dhtFailStreak);
+  Bridge.notify("diag", msg);
 }
 
 void setup() {
@@ -351,5 +389,6 @@ void loop() {
   pollImu(now);
   pollGps(now);
   pollTemp(now);
+  sendDiag(now);
   updateBuzzer(now);
 }

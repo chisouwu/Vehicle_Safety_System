@@ -51,7 +51,14 @@ logic = SafetyLogic(Outputs(), now())
 
 
 # ---------------- MCU -> Linux (Bridge callbacks) ----------------
+_had_fix = False
+
+
 def on_gps(fix, lat, lon, speed, sats):
+    global _had_fix
+    if bool(fix) != _had_fix:
+        _had_fix = bool(fix)
+        print(f"[mcu] GPS {'fix acquired' if fix else 'fix lost'}: {lat:.5f}, {lon:.5f}, {sats} sats", flush=True)
     with lock:
         logic.on_gps(bool(fix), float(lat), float(lon), float(speed), int(sats), now())
 
@@ -74,6 +81,8 @@ def on_crash(kind, value):
 
 
 def on_temp(celsius):
+    if logic.temp_c is None:
+        print(f"[mcu] first DHT11 reading: {celsius:.1f} C", flush=True)
     with lock:
         logic.on_temp(float(celsius), now())
 
@@ -88,6 +97,20 @@ Bridge.provide("button", on_button)
 Bridge.provide("crash", on_crash)
 Bridge.provide("temp", on_temp)
 Bridge.provide("imu_ok", on_imu_ok)
+
+
+_last_diag = 0.0
+
+
+def on_diag(text):
+    # MCU health line every 5 s; print every 30 s to keep the log readable
+    global _last_diag
+    if now() - _last_diag >= 30:
+        _last_diag = now()
+        print(f"[diag] {text}", flush=True)
+
+
+Bridge.provide("diag", on_diag)
 
 
 # ---------------- camera ----------------
